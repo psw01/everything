@@ -1,9 +1,9 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { storageService } from '../services/storage';
 import { MediaItem } from '../types/media';
-import { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
 
-// For temporary items that don't survive refresh
+// Use a global variable outside the hook to avoid re-renders caused by state changes in the hook itself
 let sessionItems: MediaItem[] = [];
 
 export const useMedia = () => {
@@ -14,10 +14,9 @@ export const useMedia = () => {
     queryFn: () => storageService.getAllMetadata(),
   });
 
-  const [allMedia, setAllMedia] = useState<MediaItem[]>([]);
-
-  useEffect(() => {
-    setAllMedia([...sessionItems, ...persistentItems]);
+  // Combine items using useMemo to avoid infinite update loops
+  const media = useMemo(() => {
+    return [...sessionItems, ...persistentItems];
   }, [persistentItems]);
 
   const addMediaMutation = useMutation({
@@ -25,15 +24,14 @@ export const useMedia = () => {
       if (item.status === 'persistent') {
         const blob = item.data instanceof Blob ? item.data : await (await fetch(item.data)).blob();
         await storageService.saveFile(item.id, blob);
-        // Remove data from metadata for persistence to save space in IDB
         const metadata = { ...item, data: '' };
         await storageService.saveMetadata(metadata);
       } else {
-        sessionItems.push(item);
+        sessionItems = [item, ...sessionItems];
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['media'] });
+      queryClient.invalidateQueries({ queryKey: ['media', 'persistent'] });
     },
   });
 
@@ -46,26 +44,22 @@ export const useMedia = () => {
         await storageService.saveFile(item.id, blob);
         const persistentItem: MediaItem = { ...item, status: 'persistent', data: '' };
         await storageService.saveMetadata(persistentItem);
-        sessionItems.splice(itemIndex, 1);
+        sessionItems = sessionItems.filter(i => i.id !== id);
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['media'] });
+      queryClient.invalidateQueries({ queryKey: ['media', 'persistent'] });
     },
   });
 
   const deleteMediaMutation = useMutation({
     mutationFn: async (id: string) => {
-      const sessionIndex = sessionItems.findIndex(i => i.id === id);
-      if (sessionIndex > -1) {
-        sessionItems.splice(sessionIndex, 1);
-      } else {
-        await storageService.deleteMetadata(id);
-        await storageService.deleteFile(id);
-      }
+      sessionItems = sessionItems.filter(i => i.id !== id);
+      await storageService.deleteMetadata(id);
+      await storageService.deleteFile(id);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['media'] });
+      queryClient.invalidateQueries({ queryKey: ['media', 'persistent'] });
     },
   });
 
@@ -84,14 +78,14 @@ export const useMedia = () => {
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['media'] });
+      queryClient.invalidateQueries({ queryKey: ['media', 'persistent'] });
     },
   });
 
   return {
-    media: allMedia,
+    media,
     isLoading,
-    addMedia: addMediaMutation.mutate,
+    addMedia: addMediaMutation.mutateAsync,
     makePersistent: makePersistentMutation.mutate,
     deleteMedia: deleteMediaMutation.mutate,
     toggleStar: toggleStarMutation.mutate,

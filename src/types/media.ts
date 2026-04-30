@@ -5,10 +5,12 @@ export interface MediaItem {
   name: string;
   type: string;
   size: number;
-  data: string | Blob; // base64 or blob
+  data: string | Blob;
   thumbnail?: string;
   createdAt: number;
   status: MediaStatus;
   isStarred: boolean;
-  url?: string; // Original URL if imported
+  url?: string;
 }
+
+export type ThemeType = 'dark-day' | 'dark-night' | 'light-day' | 'light-night';
